@@ -2,8 +2,9 @@ import "./globals.css";
 import ThemeProvider from "@/Providers/ThemeProvider";
 import { Toaster } from "sonner";
 import { dbConnect } from "@/lib/mongo";
+import type { Metadata, Viewport } from "next";
 
-export const metadata = {
+export const metadata: Metadata = {
   manifest: "/manifest.json",
   title: "Wifi - Shakib Electronics",
   description: "Explore || Service || Build || Share || Wifi",
@@ -38,11 +39,15 @@ export const metadata = {
   },
 };
 
-export const viewport = {
+export const viewport: Viewport = {
   themeColor: "#FFFFFF",
 };
 
-export default async function RootLayout({ children }) {
+type Props = {
+  children: React.ReactNode;
+};
+
+export default async function RootLayout({ children }: Props) {
   // Connect to MongoDB database
   await dbConnect();
 
