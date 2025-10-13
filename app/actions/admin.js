@@ -1,10 +1,10 @@
 'use server';
 
 import { deleteFile } from '@/lib/fileUploader';
+import connectToRouter from '@/lib/mikrotik';
 import HotspotUser from '@/modals/hotspot-user-modal';
 import MacAddress from '@/modals/mac-address-modal';
 import User from '@/modals/user-modal';
-import { getHotspotUserByUsername } from '@/queries/mikrotik';
 import { revalidatePath } from 'next/cache';
 
 export const updateHotspotUsersMacAddress = async () => {
@@ -16,35 +16,66 @@ export const updateHotspotUsersMacAddress = async () => {
                 {
                     macAddress: ''
                 }
-            ]
+            ],
+            status: 'active'
         }).lean();
 
+        if (getDataBaseHotspotUsers.length === 0) {
+            return {
+                success: true,
+                message: 'No users need MAC address updates'
+            };
+        }
+
+        // Get all hotspot users from router in one call
+        const conn = await connectToRouter();
+        const allRouterUsers = await conn.write('/ip/hotspot/user/print');
+        conn.close();
+
+        // Create a map for quick lookup
+        const routerUsersMap = {};
+        allRouterUsers.forEach((user) => {
+            routerUsersMap[user.name] = user;
+        });
+
+        // Prepare bulk operations
+        const updateOperations = [];
+        const macAddressesToCreate = [];
+
+        // Process all users without making individual router calls
         for (const databaseHotspotUser of getDataBaseHotspotUsers) {
-            const hotspotUser = await getHotspotUserByUsername(databaseHotspotUser?.username, true);
-            const macAddress = hotspotUser?.['mac-address'];
+            const routerUser = routerUsersMap[databaseHotspotUser.username];
+            const macAddress = routerUser?.['mac-address'];
 
-            // Update the Hotspot user set macAddress in the database
             if (macAddress) {
-                await HotspotUser.updateOne(
-                    {
-                        _id: databaseHotspotUser._id,
-                        status: 'active'
-                    },
-                    {
-                        macAddress
+                // Add to bulk update operations
+                updateOperations.push({
+                    updateOne: {
+                        filter: { _id: databaseHotspotUser._id },
+                        update: { $set: { macAddress } }
                     }
-                );
+                });
 
-                // update macAddress in this connection
+                // Check if MAC address already exists
                 const existingMacAddress = await MacAddress.exists({ macAddress });
                 if (!existingMacAddress) {
-                    await MacAddress.create({
+                    macAddressesToCreate.push({
                         hotspotUserId: databaseHotspotUser._id,
-                        userId: databaseHotspotUser?.userId,
+                        userId: databaseHotspotUser.userId,
                         macAddress
                     });
                 }
             }
+        }
+
+        // Execute bulk operations
+        if (updateOperations.length > 0) {
+            await HotspotUser.bulkWrite(updateOperations);
+        }
+
+        // Create new MAC addresses in bulk if needed
+        if (macAddressesToCreate.length > 0) {
+            await MacAddress.insertMany(macAddressesToCreate);
         }
 
         // revalidatePath
@@ -52,9 +83,10 @@ export const updateHotspotUsersMacAddress = async () => {
 
         return {
             success: true,
-            message: 'Update MacAddress Successfully'
+            message: `Updated ${updateOperations.length} MAC addresses successfully`
         };
     } catch (error) {
+        console.error('Error updating MAC addresses:', error);
         throw new Error(error);
     }
 };
